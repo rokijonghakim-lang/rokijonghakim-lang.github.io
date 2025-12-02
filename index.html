@@ -1,147 +1,351 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Fullscreen Camera</title>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Roki 4-Camera System</title>
 
-<style>
+  <!-- PeerJS for simple WebRTC signaling -->
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+
     html, body {
-        margin: 0;
-        padding: 0;
-        height: 100%;
-        overflow: hidden;
-        background: black;
-        font-family: sans-serif;
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: white;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: black;
     }
 
-    /* Fullscreen camera */
-    #preview {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        object-fit: cover;
-        z-index: 1;
+    .page {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 1.2rem;
+      gap: 1rem;
     }
 
-    /* Overlay container for buttons */
-    .overlay {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        z-index: 2;
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-start;
-        align-items: center;
-        padding-top: 2rem;
-        pointer-events: none;
+    .mode-buttons {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
     }
 
-    /* Transparent floating buttons */
-    .controls {
-        display: flex;
-        gap: 1.5rem;
-        pointer-events: auto;
-        margin-top: 1rem;
+    .mode-buttons button {
+      border: none;
+      background: none; /* transparent, like your previous style */
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0.25rem 0.75rem;
+      transition: 0.15s ease;
     }
 
-    button {
-        background: none;        /* No box */
-        border: none;
-        color: white;
-        font-size: 1.4rem;
-        font-weight: 600;
-        cursor: pointer;
-        padding: 0.4rem 1rem;
-        transition: 0.15s ease;
+    .mode-buttons button:hover:not(:disabled) {
+      opacity: 0.6;
+      transform: translateY(-1px);
     }
 
-    button:hover {
-        opacity: 0.7;
-        transform: translateY(-1px);
+    .mode-buttons button:disabled {
+      opacity: 0.3;
+      cursor: default;
+      transform: none;
     }
 
-    #downloadLink {
-        margin-top: 1rem;
-        color: white;
-        font-size: 1.2rem;
-        text-decoration: underline;
-        display: none;
-        pointer-events: auto;
+    .hint {
+      font-size: 0.85rem;
+      color: #555;
     }
-</style>
+
+    .section {
+      border-top: 1px solid #eee;
+      padding-top: 1rem;
+      margin-top: 0.5rem;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .label {
+      font-size: 0.9rem;
+      color: #444;
+      margin-bottom: 0.25rem;
+    }
+
+    .error {
+      color: #c00;
+      font-size: 0.85rem;
+      margin-top: 0.25rem;
+    }
+
+    /* Camera mode layout (local preview) */
+    #cameraSection video {
+      width: 100%;
+      max-width: 720px;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      background: black;
+      border-radius: 8px;
+    }
+
+    /* Viewer mode layout: 2x2 grid */
+    #viewerSection .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 1rem;
+      align-items: center;
+      justify-items: center;
+    }
+
+    #viewerSection video {
+      width: 100%;
+      max-width: 400px;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      background: black;
+      border-radius: 8px;
+    }
+
+    .slot {
+      width: 100%;
+    }
+
+    .slot-label {
+      font-size: 0.8rem;
+      color: #666;
+      margin-bottom: 0.25rem;
+    }
+  </style>
 </head>
 
 <body>
-
-<video id="preview" autoplay playsinline muted></video>
-
-<div class="overlay">
-
-    <div class="controls">
-        <button id="startRecBtn">Record</button>
-        <button id="stopRecBtn" disabled>Stop + Save</button>
+  <div class="page">
+    <!-- MODE SELECTION -->
+    <div class="mode-buttons">
+      <button id="cam1Btn">This device = Camera 1</button>
+      <button id="cam2Btn">This device = Camera 2</button>
+      <button id="cam3Btn">This device = Camera 3</button>
+      <button id="cam4Btn">This device = Camera 4</button>
+      <button id="viewerBtn">This device = Viewer (see all)</button>
     </div>
 
-    <a id="downloadLink" download="recording.webm">Download Video</a>
-</div>
+    <div class="hint">
+      Put each device on the same page, then choose a role:<br>
+      • Laptop / iPad / iPhone: pick <b>Camera 1–4</b> (each different).<br>
+      • One device (e.g. your iPhone outside the room) picks <b>Viewer</b> to see 4 angles.
+    </div>
 
-<script>
-    let stream = null;
-    let recorder = null;
-    let chunks = [];
+    <!-- CAMERA SECTION (any of Camera 1–4) -->
+    <div id="cameraSection" class="section hidden">
+      <div class="label" id="cameraLabel">Local camera:</div>
+      <video id="localVideo" autoplay playsinline muted></video>
+      <div id="cameraError" class="error"></div>
+    </div>
 
-    const preview = document.getElementById("preview");
-    const startRecBtn = document.getElementById("startRecBtn");
-    const stopRecBtn = document.getElementById("stopRecBtn");
-    const downloadLink = document.getElementById("downloadLink");
+    <!-- VIEWER SECTION (shows up to 4 remote cameras) -->
+    <div id="viewerSection" class="section hidden">
+      <div class="grid">
+        <div class="slot">
+          <div class="slot-label">Camera 1 (roki-cam-1)</div>
+          <video id="cam1Video" autoplay playsinline></video>
+        </div>
+        <div class="slot">
+          <div class="slot-label">Camera 2 (roki-cam-2)</div>
+          <video id="cam2Video" autoplay playsinline></video>
+        </div>
+        <div class="slot">
+          <div class="slot-label">Camera 3 (roki-cam-3)</div>
+          <video id="cam3Video" autoplay playsinline></video>
+        </div>
+        <div class="slot">
+          <div class="slot-label">Camera 4 (roki-cam-4)</div>
+          <video id="cam4Video" autoplay playsinline></video>
+        </div>
+      </div>
+      <div id="viewerError" class="error"></div>
+    </div>
+  </div>
 
-    // Auto-start camera
-    async function startCamera() {
-        stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user" },
-            audio: true
-        });
+  <script>
+    // Fixed Peer IDs for each camera slot
+    const CAMERA_IDS = {
+      1: "roki-cam-1",
+      2: "roki-cam-2",
+      3: "roki-cam-3",
+      4: "roki-cam-4"
+    };
 
-        preview.srcObject = stream;
+    // Buttons
+    const cam1Btn = document.getElementById("cam1Btn");
+    const cam2Btn = document.getElementById("cam2Btn");
+    const cam3Btn = document.getElementById("cam3Btn");
+    const cam4Btn = document.getElementById("cam4Btn");
+    const viewerBtn = document.getElementById("viewerBtn");
+
+    // Sections & elements
+    const cameraSection = document.getElementById("cameraSection");
+    const viewerSection = document.getElementById("viewerSection");
+    const cameraLabel   = document.getElementById("cameraLabel");
+    const localVideo    = document.getElementById("localVideo");
+    const cameraErrorEl = document.getElementById("cameraError");
+    const viewerErrorEl = document.getElementById("viewerError");
+
+    const cam1Video = document.getElementById("cam1Video");
+    const cam2Video = document.getElementById("cam2Video");
+    const cam3Video = document.getElementById("cam3Video");
+    const cam4Video = document.getElementById("cam4Video");
+
+    let peer = null;
+    let localStream = null;
+    let dummyAudioStream = null;
+    let activeCalls = [];
+
+    function resetUI() {
+      cameraSection.classList.add("hidden");
+      viewerSection.classList.add("hidden");
+      cameraErrorEl.textContent = "";
+      viewerErrorEl.textContent = "";
     }
 
-    startCamera();
+    function disableModeButtons(selected) {
+      [cam1Btn, cam2Btn, cam3Btn, cam4Btn, viewerBtn].forEach(btn => {
+        btn.disabled = (btn === selected);
+      });
+    }
 
-    // Start recording
-    startRecBtn.addEventListener("click", () => {
-        chunks = [];
-        recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+    // CAMERA MODE (this device becomes one of the four cameras)
+    async function startCameraMode(slotNumber) {
+      const cameraId = CAMERA_IDS[slotNumber];
+      resetUI();
+      cameraSection.classList.remove("hidden");
+      cameraLabel.textContent = `This device is Camera ${slotNumber} (${cameraId})`;
+      disableModeButtons(
+        slotNumber === 1 ? cam1Btn :
+        slotNumber === 2 ? cam2Btn :
+        slotNumber === 3 ? cam3Btn :
+        cam4Btn
+      );
 
-        recorder.ondataavailable = e => chunks.push(e.data);
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true
+        });
+        localVideo.srcObject = localStream;
+      } catch (err) {
+        console.error("Camera getUserMedia error:", err);
+        cameraErrorEl.textContent = "Could not access camera/mic: " + err.message;
+        return;
+      }
 
-        recorder.onstop = () => {
-            const blob = new Blob(chunks, { type: "video/webm" });
-            const url = URL.createObjectURL(blob);
+      // Create Peer with fixed ID for this camera slot
+      peer = new Peer(cameraId);
 
-            downloadLink.href = url;
-            downloadLink.style.display = "block";
-        };
+      peer.on("open", id => {
+        console.log("Camera peer open with ID:", id);
+      });
 
-        recorder.start();
-        startRecBtn.disabled = true;
-        stopRecBtn.disabled = false;
-        downloadLink.style.display = "none";
-    });
+      peer.on("error", err => {
+        console.error("Peer (camera) error:", err);
+        cameraErrorEl.textContent = "Peer error: " + err.type;
+      });
 
-    // Stop recording
-    stopRecBtn.addEventListener("click", () => {
-        recorder.stop();
-        startRecBtn.disabled = false;
-        stopRecBtn.disabled = true;
-    });
-</script>
+      // When a viewer calls, answer with localStream
+      peer.on("call", call => {
+        console.log("Incoming call to camera", cameraId);
+        call.answer(localStream);
+        call.on("error", err => {
+          console.error("Call error on camera:", err);
+        });
+        call.on("close", () => {
+          console.log("Viewer disconnected from camera", cameraId);
+        });
+      });
+    }
 
+    // VIEWER MODE (this device sees all cameras)
+    async function startViewerMode() {
+      resetUI();
+      viewerSection.classList.remove("hidden");
+      disableModeButtons(viewerBtn);
+
+      // Optional: create a dummy audio-only stream to satisfy PeerJS call API
+      try {
+        dummyAudioStream = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: true
+        });
+      } catch (err) {
+        console.warn("Could not get dummy audio stream for viewer:", err);
+        viewerErrorEl.textContent =
+          "Viewer could not access microphone (needed for connection). Check permissions.";
+        // We continue anyway; PeerJS might still work with null, but less reliable.
+      }
+
+      // Create viewer peer with random ID
+      peer = new Peer();
+
+      peer.on("open", id => {
+        console.log("Viewer peer open with ID:", id);
+        // Once open, attempt to connect to each camera
+        connectToAllCameras();
+      });
+
+      peer.on("error", err => {
+        console.error("Peer (viewer) error:", err);
+        viewerErrorEl.textContent = "Peer error: " + err.type;
+      });
+    }
+
+    function connectToAllCameras() {
+      const slots = [
+        { id: CAMERA_IDS[1], videoEl: cam1Video },
+        { id: CAMERA_IDS[2], videoEl: cam2Video },
+        { id: CAMERA_IDS[3], videoEl: cam3Video },
+        { id: CAMERA_IDS[4], videoEl: cam4Video }
+      ];
+
+      slots.forEach(slot => {
+        connectToCamera(slot.id, slot.videoEl);
+      });
+    }
+
+    function connectToCamera(cameraId, videoEl) {
+      // Use dummyAudioStream if available, otherwise null (may or may not work depending on browser)
+      const streamToSend = dummyAudioStream || undefined;
+
+      console.log("Viewer attempting to call", cameraId);
+      const call = peer.call(cameraId, streamToSend);
+
+      activeCalls.push(call);
+
+      call.on("stream", remoteStream => {
+        console.log("Received stream from", cameraId);
+        videoEl.srcObject = remoteStream;
+      });
+
+      call.on("error", err => {
+        console.error("Call error (viewer ->", cameraId + "):", err);
+      });
+
+      call.on("close", () => {
+        console.log("Call to", cameraId, "closed");
+      });
+    }
+
+    // Hook up button events
+    cam1Btn.addEventListener("click", () => startCameraMode(1));
+    cam2Btn.addEventListener("click", () => startCameraMode(2));
+    cam3Btn.addEventListener("click", () => startCameraMode(3));
+    cam4Btn.addEventListener("click", () => startCameraMode(4));
+    viewerBtn.addEventListener("click", () => startViewerMode());
+  </script>
 </body>
 </html>
 
