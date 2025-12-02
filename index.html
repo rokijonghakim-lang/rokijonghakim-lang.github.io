@@ -5,13 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Roki 4-Camera System</title>
 
-  <!-- PeerJS for simple WebRTC signaling -->
+  <!-- PeerJS for WebRTC signaling -->
   <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
 
   <style>
-    * {
-      box-sizing: border-box;
-    }
+    * { box-sizing: border-box; }
 
     html, body {
       margin: 0;
@@ -38,7 +36,7 @@
 
     .mode-buttons button {
       border: none;
-      background: none; /* transparent, like your previous style */
+      background: none;       /* transparent text buttons like before */
       font-size: 1rem;
       font-weight: 600;
       cursor: pointer;
@@ -68,9 +66,7 @@
       margin-top: 0.5rem;
     }
 
-    .hidden {
-      display: none !important;
-    }
+    .hidden { display: none !important; }
 
     .label {
       font-size: 0.9rem;
@@ -84,7 +80,7 @@
       margin-top: 0.25rem;
     }
 
-    /* Camera mode layout (local preview) */
+    /* Local camera preview (for camera devices) */
     #cameraSection video {
       width: 100%;
       max-width: 720px;
@@ -94,7 +90,7 @@
       border-radius: 8px;
     }
 
-    /* Viewer mode layout: 2x2 grid */
+    /* Viewer grid: up to 4 cameras */
     #viewerSection .grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -136,9 +132,8 @@
     </div>
 
     <div class="hint">
-      Put each device on the same page, then choose a role:<br>
-      • Laptop / iPad / iPhone: pick <b>Camera 1–4</b> (each different).<br>
-      • One device (e.g. your iPhone outside the room) picks <b>Viewer</b> to see 4 angles.
+      Put this page on up to four devices and choose a different camera number for each.<br>
+      On the device you’re watching from, choose <b>Viewer</b> to see all angles at once.
     </div>
 
     <!-- CAMERA SECTION (any of Camera 1–4) -->
@@ -152,20 +147,20 @@
     <div id="viewerSection" class="section hidden">
       <div class="grid">
         <div class="slot">
-          <div class="slot-label">Camera 1 (roki-cam-1)</div>
-          <video id="cam1Video" autoplay playsinline></video>
+          <div class="slot-label">Camera 1</div>
+          <video id="cam1Video" autoplay playsinline muted></video>
         </div>
         <div class="slot">
-          <div class="slot-label">Camera 2 (roki-cam-2)</div>
-          <video id="cam2Video" autoplay playsinline></video>
+          <div class="slot-label">Camera 2</div>
+          <video id="cam2Video" autoplay playsinline muted></video>
         </div>
         <div class="slot">
-          <div class="slot-label">Camera 3 (roki-cam-3)</div>
-          <video id="cam3Video" autoplay playsinline></video>
+          <div class="slot-label">Camera 3</div>
+          <video id="cam3Video" autoplay playsinline muted></video>
         </div>
         <div class="slot">
-          <div class="slot-label">Camera 4 (roki-cam-4)</div>
-          <video id="cam4Video" autoplay playsinline></video>
+          <div class="slot-label">Camera 4</div>
+          <video id="cam4Video" autoplay playsinline muted></video>
         </div>
       </div>
       <div id="viewerError" class="error"></div>
@@ -173,38 +168,42 @@
   </div>
 
   <script>
-    // Fixed Peer IDs for each camera slot
-    const CAMERA_IDS = {
-      1: "roki-cam-1",
-      2: "roki-cam-2",
-      3: "roki-cam-3",
-      4: "roki-cam-4"
+    // Fixed viewer ID (only one viewer at a time using this ID)
+    const VIEWER_ID = "roki-viewer-1";
+
+    // Camera slot -> friendly label, just for UI
+    const CAMERA_SLOTS = {
+      1: "Camera 1",
+      2: "Camera 2",
+      3: "Camera 3",
+      4: "Camera 4"
     };
 
-    // Buttons
+    // DOM: buttons
     const cam1Btn = document.getElementById("cam1Btn");
     const cam2Btn = document.getElementById("cam2Btn");
     const cam3Btn = document.getElementById("cam3Btn");
     const cam4Btn = document.getElementById("cam4Btn");
     const viewerBtn = document.getElementById("viewerBtn");
 
-    // Sections & elements
+    // DOM: sections
     const cameraSection = document.getElementById("cameraSection");
     const viewerSection = document.getElementById("viewerSection");
     const cameraLabel   = document.getElementById("cameraLabel");
+
+    // DOM: videos
     const localVideo    = document.getElementById("localVideo");
+    const cam1Video     = document.getElementById("cam1Video");
+    const cam2Video     = document.getElementById("cam2Video");
+    const cam3Video     = document.getElementById("cam3Video");
+    const cam4Video     = document.getElementById("cam4Video");
+
+    // DOM: errors
     const cameraErrorEl = document.getElementById("cameraError");
     const viewerErrorEl = document.getElementById("viewerError");
 
-    const cam1Video = document.getElementById("cam1Video");
-    const cam2Video = document.getElementById("cam2Video");
-    const cam3Video = document.getElementById("cam3Video");
-    const cam4Video = document.getElementById("cam4Video");
-
     let peer = null;
     let localStream = null;
-    let dummyAudioStream = null;
-    let activeCalls = [];
 
     function resetUI() {
       cameraSection.classList.add("hidden");
@@ -219,19 +218,22 @@
       });
     }
 
-    // CAMERA MODE (this device becomes one of the four cameras)
+    /* ========== CAMERA MODE ========== */
+
     async function startCameraMode(slotNumber) {
-      const cameraId = CAMERA_IDS[slotNumber];
       resetUI();
       cameraSection.classList.remove("hidden");
-      cameraLabel.textContent = `This device is Camera ${slotNumber} (${cameraId})`;
-      disableModeButtons(
+      const label = CAMERA_SLOTS[slotNumber] || "Camera";
+      cameraLabel.textContent = `This device is ${label}`;
+
+      const selectedBtn =
         slotNumber === 1 ? cam1Btn :
         slotNumber === 2 ? cam2Btn :
         slotNumber === 3 ? cam3Btn :
-        cam4Btn
-      );
+        cam4Btn;
+      disableModeButtons(selectedBtn);
 
+      // Get this device's camera + mic
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
           video: true,
@@ -244,109 +246,104 @@
         return;
       }
 
-      // Create Peer with fixed ID for this camera slot
-      peer = new Peer(cameraId);
+      // Create a Peer with a random ID for this camera device
+      peer = new Peer();
 
       peer.on("open", id => {
-        console.log("Camera peer open with ID:", id);
+        console.log(`Camera slot ${slotNumber} peer open with ID:`, id);
+        // Once Peer is open, call the viewer
+        callViewerAsCamera(slotNumber);
       });
 
       peer.on("error", err => {
         console.error("Peer (camera) error:", err);
         cameraErrorEl.textContent = "Peer error: " + err.type;
       });
+    }
 
-      // When a viewer calls, answer with localStream
-      peer.on("call", call => {
-        console.log("Incoming call to camera", cameraId);
-        call.answer(localStream);
-        call.on("error", err => {
-          console.error("Call error on camera:", err);
-        });
-        call.on("close", () => {
-          console.log("Viewer disconnected from camera", cameraId);
-        });
+    function callViewerAsCamera(slotNumber) {
+      if (!peer || !localStream) return;
+
+      console.log(`Camera ${slotNumber} calling viewer ${VIEWER_ID}...`);
+      const call = peer.call(
+        VIEWER_ID,
+        localStream,
+        { metadata: { slot: slotNumber } }
+      );
+
+      call.on("error", err => {
+        console.error("Call error (camera -> viewer):", err);
+        cameraErrorEl.textContent =
+          "Could not connect to viewer yet. Open Viewer on another device first.";
+      });
+
+      call.on("close", () => {
+        console.log("Call (camera -> viewer) closed for slot", slotNumber);
       });
     }
 
-    // VIEWER MODE (this device sees all cameras)
-    async function startViewerMode() {
+    /* ========== VIEWER MODE ========== */
+
+    function startViewerMode() {
       resetUI();
       viewerSection.classList.remove("hidden");
       disableModeButtons(viewerBtn);
 
-      // Optional: create a dummy audio-only stream to satisfy PeerJS call API
-      try {
-        dummyAudioStream = await navigator.mediaDevices.getUserMedia({
-          video: false,
-          audio: true
-        });
-      } catch (err) {
-        console.warn("Could not get dummy audio stream for viewer:", err);
-        viewerErrorEl.textContent =
-          "Viewer could not access microphone (needed for connection). Check permissions.";
-        // We continue anyway; PeerJS might still work with null, but less reliable.
-      }
+      const slotToVideo = {
+        1: cam1Video,
+        2: cam2Video,
+        3: cam3Video,
+        4: cam4Video
+      };
 
-      // Create viewer peer with random ID
-      peer = new Peer();
+      // Create viewer Peer with fixed ID
+      peer = new Peer(VIEWER_ID);
 
       peer.on("open", id => {
         console.log("Viewer peer open with ID:", id);
-        // Once open, attempt to connect to each camera
-        connectToAllCameras();
       });
 
       peer.on("error", err => {
         console.error("Peer (viewer) error:", err);
         viewerErrorEl.textContent = "Peer error: " + err.type;
       });
-    }
 
-    function connectToAllCameras() {
-      const slots = [
-        { id: CAMERA_IDS[1], videoEl: cam1Video },
-        { id: CAMERA_IDS[2], videoEl: cam2Video },
-        { id: CAMERA_IDS[3], videoEl: cam3Video },
-        { id: CAMERA_IDS[4], videoEl: cam4Video }
-      ];
+      // When a camera calls the viewer
+      peer.on("call", call => {
+        const slot = call.metadata && call.metadata.slot;
+        console.log("Viewer received call from camera slot:", slot);
 
-      slots.forEach(slot => {
-        connectToCamera(slot.id, slot.videoEl);
+        // Answer without sending any stream back (receive-only)
+        call.answer();
+
+        call.on("stream", remoteStream => {
+          console.log("Viewer got stream for slot", slot);
+          const videoEl = slotToVideo[slot];
+          if (videoEl) {
+            videoEl.srcObject = remoteStream;
+            // Ensure playback on iOS
+            videoEl.play().catch(err => {
+              console.warn("Autoplay error on viewer video:", err);
+            });
+          }
+        });
+
+        call.on("error", err => {
+          console.error("Call error (viewer):", err);
+        });
+
+        call.on("close", () => {
+          console.log("Call closed for slot", slot);
+        });
       });
     }
 
-    function connectToCamera(cameraId, videoEl) {
-      // Use dummyAudioStream if available, otherwise null (may or may not work depending on browser)
-      const streamToSend = dummyAudioStream || undefined;
-
-      console.log("Viewer attempting to call", cameraId);
-      const call = peer.call(cameraId, streamToSend);
-
-      activeCalls.push(call);
-
-      call.on("stream", remoteStream => {
-        console.log("Received stream from", cameraId);
-        videoEl.srcObject = remoteStream;
-      });
-
-      call.on("error", err => {
-        console.error("Call error (viewer ->", cameraId + "):", err);
-      });
-
-      call.on("close", () => {
-        console.log("Call to", cameraId, "closed");
-      });
-    }
-
-    // Hook up button events
+    /* ========== BUTTON HOOKS ========== */
     cam1Btn.addEventListener("click", () => startCameraMode(1));
     cam2Btn.addEventListener("click", () => startCameraMode(2));
     cam3Btn.addEventListener("click", () => startCameraMode(3));
     cam4Btn.addEventListener("click", () => startCameraMode(4));
-    viewerBtn.addEventListener("click", () => startViewerMode());
+    viewerBtn.addEventListener("click", startViewerMode);
   </script>
 </body>
 </html>
-
-
