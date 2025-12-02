@@ -32,11 +32,12 @@
       display: flex;
       gap: 0.75rem;
       flex-wrap: wrap;
+      align-items: center;
     }
 
     .mode-buttons button {
       border: none;
-      background: none;       /* transparent text buttons like before */
+      background: none;       /* transparent text buttons */
       font-size: 1rem;
       font-weight: 600;
       cursor: pointer;
@@ -117,6 +118,48 @@
       color: #666;
       margin-bottom: 0.25rem;
     }
+
+    .id-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      font-size: 0.9rem;
+    }
+
+    .id-value {
+      font-family: monospace;
+      font-size: 0.85rem;
+      padding: 0.1rem 0.4rem;
+      border-radius: 4px;
+      background: #f2f2f2;
+      word-break: break-all;
+    }
+
+    .viewer-id-box {
+      margin-top: 0.5rem;
+      font-size: 0.9rem;
+    }
+
+    .viewer-id-box span {
+      font-weight: 600;
+    }
+
+    .input-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      margin-top: 0.5rem;
+    }
+
+    .input-row input {
+      border: 1px solid #ccc;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.9rem;
+      border-radius: 4px;
+      min-width: 200px;
+    }
   </style>
 </head>
 
@@ -132,19 +175,31 @@
     </div>
 
     <div class="hint">
-      Put this page on up to four devices and choose a different camera number for each.<br>
-      On the device you’re watching from, choose <b>Viewer</b> to see all angles at once.
+      1) On the device you’re watching from, tap <b>Viewer</b>. It will show a Viewer ID (room code).<br>
+      2) On each camera device, paste that Viewer ID, then tap <b>Camera 1–4</b> (each different).
     </div>
 
     <!-- CAMERA SECTION (any of Camera 1–4) -->
     <div id="cameraSection" class="section hidden">
       <div class="label" id="cameraLabel">Local camera:</div>
+
+      <div class="input-row">
+        <span>Viewer ID (room code):</span>
+        <input id="viewerIdInput" type="text" placeholder="Paste Viewer ID here" />
+      </div>
+
       <video id="localVideo" autoplay playsinline muted></video>
       <div id="cameraError" class="error"></div>
     </div>
 
     <!-- VIEWER SECTION (shows up to 4 remote cameras) -->
     <div id="viewerSection" class="section hidden">
+      <div class="viewer-id-box">
+        <span>Your Viewer ID:</span>
+        <span id="viewerIdDisplay" class="id-value">…</span>
+        <div class="hint">Copy this ID to each camera device.</div>
+      </div>
+
       <div class="grid">
         <div class="slot">
           <div class="slot-label">Camera 1</div>
@@ -168,10 +223,7 @@
   </div>
 
   <script>
-    // Fixed viewer ID (only one viewer at a time using this ID)
-    const VIEWER_ID = "roki-viewer-1";
-
-    // Camera slot -> friendly label, just for UI
+    // Just for UI text
     const CAMERA_SLOTS = {
       1: "Camera 1",
       2: "Camera 2",
@@ -179,26 +231,28 @@
       4: "Camera 4"
     };
 
-    // DOM: buttons
+    // Buttons
     const cam1Btn = document.getElementById("cam1Btn");
     const cam2Btn = document.getElementById("cam2Btn");
     const cam3Btn = document.getElementById("cam3Btn");
     const cam4Btn = document.getElementById("cam4Btn");
     const viewerBtn = document.getElementById("viewerBtn");
 
-    // DOM: sections
-    const cameraSection = document.getElementById("cameraSection");
-    const viewerSection = document.getElementById("viewerSection");
-    const cameraLabel   = document.getElementById("cameraLabel");
+    // Sections & elements
+    const cameraSection    = document.getElementById("cameraSection");
+    const viewerSection    = document.getElementById("viewerSection");
+    const cameraLabel      = document.getElementById("cameraLabel");
+    const viewerIdInput    = document.getElementById("viewerIdInput");
+    const viewerIdDisplay  = document.getElementById("viewerIdDisplay");
 
-    // DOM: videos
-    const localVideo    = document.getElementById("localVideo");
-    const cam1Video     = document.getElementById("cam1Video");
-    const cam2Video     = document.getElementById("cam2Video");
-    const cam3Video     = document.getElementById("cam3Video");
-    const cam4Video     = document.getElementById("cam4Video");
+    // Videos
+    const localVideo = document.getElementById("localVideo");
+    const cam1Video  = document.getElementById("cam1Video");
+    const cam2Video  = document.getElementById("cam2Video");
+    const cam3Video  = document.getElementById("cam3Video");
+    const cam4Video  = document.getElementById("cam4Video");
 
-    // DOM: errors
+    // Errors
     const cameraErrorEl = document.getElementById("cameraError");
     const viewerErrorEl = document.getElementById("viewerError");
 
@@ -233,6 +287,13 @@
         cam4Btn;
       disableModeButtons(selectedBtn);
 
+      // Get viewer ID from input
+      const viewerId = viewerIdInput.value.trim();
+      if (!viewerId) {
+        cameraErrorEl.textContent = "Enter the Viewer ID (room code) from the viewer device.";
+        return;
+      }
+
       // Get this device's camera + mic
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
@@ -246,13 +307,13 @@
         return;
       }
 
-      // Create a Peer with a random ID for this camera device
+      // Create a Peer with random ID for this camera
       peer = new Peer();
 
       peer.on("open", id => {
         console.log(`Camera slot ${slotNumber} peer open with ID:`, id);
         // Once Peer is open, call the viewer
-        callViewerAsCamera(slotNumber);
+        callViewerAsCamera(slotNumber, viewerId);
       });
 
       peer.on("error", err => {
@@ -261,12 +322,12 @@
       });
     }
 
-    function callViewerAsCamera(slotNumber) {
+    function callViewerAsCamera(slotNumber, viewerId) {
       if (!peer || !localStream) return;
 
-      console.log(`Camera ${slotNumber} calling viewer ${VIEWER_ID}...`);
+      console.log(`Camera ${slotNumber} calling viewer ${viewerId}...`);
       const call = peer.call(
-        VIEWER_ID,
+        viewerId,
         localStream,
         { metadata: { slot: slotNumber } }
       );
@@ -274,7 +335,7 @@
       call.on("error", err => {
         console.error("Call error (camera -> viewer):", err);
         cameraErrorEl.textContent =
-          "Could not connect to viewer yet. Open Viewer on another device first.";
+          "Could not connect to viewer. Make sure viewer is open and ID is correct.";
       });
 
       call.on("close", () => {
@@ -296,11 +357,12 @@
         4: cam4Video
       };
 
-      // Create viewer Peer with fixed ID
-      peer = new Peer(VIEWER_ID);
+      // Create viewer Peer with random ID (the room code)
+      peer = new Peer();
 
       peer.on("open", id => {
         console.log("Viewer peer open with ID:", id);
+        viewerIdDisplay.textContent = id;
       });
 
       peer.on("error", err => {
@@ -308,7 +370,7 @@
         viewerErrorEl.textContent = "Peer error: " + err.type;
       });
 
-      // When a camera calls the viewer
+      // When a camera calls this viewer
       peer.on("call", call => {
         const slot = call.metadata && call.metadata.slot;
         console.log("Viewer received call from camera slot:", slot);
@@ -321,7 +383,6 @@
           const videoEl = slotToVideo[slot];
           if (videoEl) {
             videoEl.srcObject = remoteStream;
-            // Ensure playback on iOS
             videoEl.play().catch(err => {
               console.warn("Autoplay error on viewer video:", err);
             });
